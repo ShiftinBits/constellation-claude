@@ -923,7 +923,7 @@ describe('the band above the prompt', () => {
 });
 
 describe('the band as a loaded plugin', () => {
-	const BAND_PROPS = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+	const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 
 	/**
 	 * Answers what the plugin reads beneath it: the git walk, `surfaces`, the
@@ -1593,7 +1593,7 @@ describe('Sign in as a loaded plugin', () => {
 		on('command.register', (_$, e) => ({ value: { command: e.name } }));
 		on('ui.render', ($, e) => $.ui.resolve(e).Text({ children: 'fallthrough' }));
 		await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true });
-		const props = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+		const props = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 		const ui = await $.ui.mount({ plugin: 'constellation', surface: 'terminal', component: 'AbovePrompt', props });
 		expect(await ui.find({ type: 'Text', text: "Not signed in" })).toBeDefined();
 		// The press settles with the child's loop; the reload waits on the clock.

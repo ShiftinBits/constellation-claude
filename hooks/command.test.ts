@@ -2015,7 +2015,7 @@ describe('registration', () => {
 	/** Five minutes, the git-only re-check's interval. */
 	const TICK = 5 * 60_000;
 
-	const BAND_PROPS = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+	const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 
 	test('the ping scheduled after a stored key is set runs on the timer and can put up the band', async ($, on) => {
 		const { clock, codes } = storedKeyWorld(on);
