@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -47,6 +49,11 @@ jobs:
 
       - name: "Test: run the mod tests"
         run: claude plugin test .
+
+      # The test kit can't start a process, so the shell script that checks the
+      # key file's owner and permissions runs here, on real files.
+      - name: "Test: the access key file's owner and permission check"
+        run: node .github/scripts/check-key-file-access.mjs
 
       # Validate. The repository is a marketplace and a plugin. Since 2.1.289,
       # validating a directory that holds both manifests also validates the
@@ -66,3 +73,50 @@ jobs:
             echo "::error::Color literals belong in hooks/theme.ts only"
             exit 1
           fi
+
+  skills:
+    name: Generated skills match constellation-mcp
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      # A full commit SHA only: a branch or tag could change what is checked.
+      - name: Read the locked constellation-mcp commit
+        id: lock
+        run: |
+          commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' skills.lock.json)"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+
+      # The repository is fixed here, not in the lock file, so a pull request
+      # can't take the skills and the check script from another one. The next
+      # step needs the full history.
+      - name: Checkout constellation-mcp at that commit
+        uses: actions/checkout@v6
+        with:
+          repository: ShiftinBits/constellation-mcp
+          ref: ${{ steps.lock.outputs.commit }}
+          path: .constellation-mcp
+          fetch-depth: 0
+          persist-credentials: false
+
+      # GitHub also serves commits of unmerged pull requests and forks.
+      - name: "Check: the locked commit is on constellation-mcp main"
+        env:
+          COMMIT: ${{ steps.lock.outputs.commit }}
+        run: |
+          if ! git -C .constellation-mcp merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::The commit in skills.lock.json is not on constellation-mcp main"
+            exit 1
+          fi
+
+      - name: "Check: skills/ is the unedited export"
+        run: node .constellation-mcp/scripts/export-skills.mjs --host claude --out skills --check

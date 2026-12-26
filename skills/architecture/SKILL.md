@@ -5,61 +5,51 @@ disable-model-invocation: true
 disallowed-tools: Skill
 ---
 
+<!-- Generated from the skills in constellation-mcp by scripts/export-skills.mjs. Do not edit. -->
+
 **IMPORTANT: Do NOT invoke any skills or other commands. Directly call the MCP tool specified below.**
 
 Retrieve a high-level architectural overview of the codebase.
 
-Call the `mcp__plugin_constellation_constellation__code_intel` tool with this code parameter:
+Call the `mcp__plugin_constellation_constellation__code_intel` tool with this code:
 
 ```javascript
-const result = await api.getArchitectureOverview({ includeMetrics: true, includeModuleGraph: false });
-return result;
+return await api.getArchitectureOverview({});
 ```
+
+If `metadata.totalFiles` is 0, the branch has not been indexed. Say so, and suggest running `const index`.
 
 **Present the following**, starting with the brand line (values on one row joined with ` · `):
 
 ```
 ✦ >_CONSTELLATION://CODE_INTEL · architecture
-<primaryLanguage> · <frameworks> · <totalFiles> files · <symbols.total> symbols
+<primaryLanguage> · <totalFiles> files · <symbols.total> symbols
 Languages
   • <language> · <fileCount> files · <percentage>%
 Symbols
   • <kind> · <count>
 Hotspots
-  • <path> · <incoming> in · <outgoing> out
+  • <path> · <incomingCount> in · <outgoingCount> out
 Packages
   • <package>
 ```
 
-1. **Project Summary**
-   - Primary language (result.data.metadata.primaryLanguage) and detected frameworks (result.data.metadata.frameworks)
-   - Total files (result.data.metadata.totalFiles) and total symbols (result.data.structure.symbols.total)
+The tool puts these fields under `result`:
 
-2. **Language Distribution**
-   - For each language in result.data.metadata.languages, show:
-     - Language name (language)
-     - File count (fileCount)
-     - Percentage of codebase (percentage)
+1. **Project**: `metadata.primaryLanguage`, `metadata.totalFiles` and `structure.symbols.total`
+2. **Languages**: `language`, `fileCount` and `percentage` for each entry in `metadata.languages`
+3. **Symbols**: the ten most common kinds in `structure.symbols.byKind` with their counts, and `structure.symbols.exported`
+4. **Hotspots**: `path`, `incomingCount` and `outgoingCount` for each of `dependencies.internal.mostConnectedFiles`. These are the hub files, and only the top five
+5. **Packages**: `name` and `usageCount` for each of `dependencies.external.topPackages`, which holds only the ten most used
+6. **Observations**, if useful: mostly functions or mostly classes, how the languages are split, or many connections through a few files
 
-3. **Symbol Breakdown**
-   - Top 10 symbol kinds from result.data.structure.symbols.byKind (functions, classes, interfaces, etc.)
-   - Show count for each, plus the exported count (result.data.structure.symbols.exported)
+Keep it short and easy to scan.
 
-4. **Dependency Hotspots**
-   - Most connected files from result.data.dependencies.internal.mostConnectedFiles (path, incoming/outgoing counts)
-   - These represent the hub modules of the codebase
-   - Top external packages from result.data.dependencies.external.topPackages
+**If the call fails**, report it under the brand line as `✗ <error.code> · <headline> · <next step>`: the headline is `error.message` without its `[CODE]` prefix, the next step the first command in `error.guidance` (written with the CLI's `const` shorthand, as in `const auth`), with any other guidance indented below.
 
-5. **Quality Metrics** (only if result.data.metrics is present)
-   - Average complexity and high-complexity count (metrics.complexity)
-   - Maintainability score and issues (metrics.maintainability)
-   - Test coverage percentage if available (metrics.testCoverage)
+For these errors the guidance isn't enough, so report exactly this line instead, using the first one that fits:
 
-6. **Observations** (optional insights):
-   - Note if it's heavily function-based vs class-based
-   - Multi-language codebase characteristics
-   - Concentration of connections in a few hub files
-
-Keep the output concise and scannable. Focus on giving a quick mental model of the codebase structure.
-
-**If error**, report it under the brand line as `✗ <error.code> · <headline> · <next step>`: the headline is error.message without its `[CODE]` prefix, the next step the first command in error.guidance (written with the CLI's `const` shorthand, as in `const auth`), with any other guidance indented below.
+- `AUTH_ERROR` with `Custom address` in `error.guidance[0]`: `✗ AUTH_ERROR · This project sends requests to <the address in that line> · only if you trust that address, set CONSTELLATION_ACCESS_KEY to a key from that server in one terminal, then reopen Claude Code from that same terminal`
+- `AUTH_ERROR` with `[MISSING]` in `error.guidance[0]`: `✗ AUTH_ERROR · No usable access key was found · const auth, then try again. If the error comes back, reopen Claude Code from a new terminal`
+- Any other `AUTH_ERROR`: `✗ AUTH_ERROR · Your access key wasn't accepted · const auth, then try again. If the error comes back, reopen Claude Code from a new terminal`
+- `PROJECT_NOT_INDEXED`: `✗ PROJECT_NOT_INDEXED · Constellation doesn't know this project · check projectId in constellation.json and your organization access`

@@ -11,13 +11,11 @@ import type {
 } from 'claude-code';
 import type { ConstellationBand, ConstellationOnboardingState, ConstellationTask } from '../types';
 import { FRESHNESS_SHAPE, freshnessBand, showsFreshness } from './freshness';
+import { hasKeyFile, KEY_PATTERN, keyFileRefusal } from './keyfile';
 import { absolute, canDraw, codeIntel, gitRoot, isRecord, parseToolText, projectRoot, relativeTo } from './lib';
 import type { CodeIntelEnvelope, McpPort } from './lib';
 import { badge, brandMark, branded, buttonRow, forTheme, onboarding, scheme } from './theme';
 import type { Scheme, Tone } from './theme';
-
-/** The access key format the CLI writes: `ak:` and 32 hex digits. */
-export const KEY_PATTERN = /^ak:[0-9a-f]{32}$/i;
 
 /** What `constellation index` prints when the project ID is unknown to Constellation. */
 export const NOT_REGISTERED_OUTPUT = /Project not registered|PROJECT_NOT_REGISTERED/;
@@ -71,7 +69,7 @@ const FRESHNESS = atom({ plugin: 'constellation', key: 'freshness' } as const, n
 
 /** What the band's state is decided from. */
 export type OnboardingFacts = {
-	/** The session's `CONSTELLATION_ACCESS_KEY` starts with `ak:`. */
+	/** The session has an access key: `isConfigured`. */
 	configured: boolean;
 	/** A key the CLI stored was read back. */
 	stored?: boolean;
@@ -342,9 +340,10 @@ export type FoundKey = { key: string; projectRoot: string | null };
 
 /**
  * At session start with no key set: outside a git repository nothing runs. In
- * one, the stored key is read back; with none the band says not set up, else
- * the key and the project root (null without a `constellation.json`, which
- * then gets no ping) return.
+ * one, the stored key is read back. With none, and no usable key file either,
+ * the band says not set up, and why the file was refused. Else the key and the
+ * project root (null without a `constellation.json`, which then gets no ping)
+ * return.
  */
 export async function readStoredKeyAtStart(
 	cwd: string,
@@ -353,7 +352,7 @@ export async function readStoredKeyAtStart(
 	if ((await rememberRepo(cwd, ports.exists)) === null) return undefined;
 	const key = await storedKey(ports);
 	if (key === undefined) {
-		await apply(onboardingState({ configured: false, stored: false }), ports);
+		await apply(onboardingState({ configured: hasKeyFile(), stored: false }), ports, keyFileRefusal());
 		return undefined;
 	}
 	return { key, projectRoot: await projectRoot(cwd, ports.exists) };
@@ -451,7 +450,7 @@ export async function checkConnection(root: string, ports: OnboardingPorts, obse
  * its state, and a success takes down a state an error put up. A run of the
  * CLI holds the band, and `MCP_UNAVAILABLE` (the server is not connected) and
  * a `CWD_NOT_INDEXED` that lists project roots (a monorepo) change nothing.
- * `configured` is whether the session's key starts with `ak:`; with none,
+ * `configured` is whether the session has a key (`isConfigured`); with none,
  * `AUTH_ERROR` says "not signed in": the server then got no key.
  */
 export async function observeCodeIntel(r: { deny?: string; text?: string; isError?: boolean }, configured: boolean, notify: Notify): Promise<void> {
@@ -465,7 +464,7 @@ export async function observeCodeIntel(r: { deny?: string; text?: string; isErro
 	const error = envelope.error;
 	if (error === undefined || error.code === 'MCP_UNAVAILABLE') return;
 	const next = onboardingState({ configured, code: error.code, candidates: error.candidates });
-	if (next !== undefined) await apply(next, notify);
+	if (next !== undefined) await apply(next, notify, next === 'not-set-up' ? keyFileRefusal() : undefined);
 }
 
 /** What the band's buttons call beyond the session start's ports. */
@@ -707,7 +706,10 @@ export function band(el: ElementTable, view: BandView): RenderElement {
 	if (view.state === 'not-registered') {
 		rows.push(el.Text({ children: 'Check projectId in constellation.json against the web app:' }), el.Link({ href: WEB_APP }));
 	}
-	if (view.detail !== undefined) rows.push(el.Text({ dimColor: true, wrap: 'truncate', children: view.detail }));
+	if (view.detail !== undefined) {
+		// Under "not signed in" the line is why the key file was refused, which ends on the fix; elsewhere it is mostly CLI output.
+		rows.push(el.Text({ dimColor: true, wrap: view.state === 'not-set-up' ? 'wrap' : 'truncate', children: view.detail }));
+	}
 	if (view.url !== undefined) rows.push(el.Link({ href: view.url, label: view.url }));
 	// A run passes on its own, so it is never dismissed: a dismissal would hide every later run.
 	if (view.state === 'working') return el.Box({ flexDirection: 'column', children: rows });

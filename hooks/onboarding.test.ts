@@ -10,9 +10,9 @@ import type {
 	StateDollar,
 } from 'claude-code';
 import { describe, expect, mock, test } from 'claude-code/testing';
+import { KEY_PATTERN, lookForKeyFile } from './keyfile';
 import {
 	BAND_SHAPE,
-	KEY_PATTERN,
 	NO_BAND,
 	NOT_REGISTERED_OUTPUT,
 	band,
@@ -410,6 +410,21 @@ describe('storedKey', () => {
 	});
 });
 
+/** The module's last look at the key file, set to what `file` answers. */
+const look = (file: { exists: boolean; exitCode?: number }) =>
+	lookForKeyFile({
+		accessKey: async () => undefined,
+		home: async () => '/home/dev',
+		userProfile: async () => undefined,
+		exists: async (p) => p === '/bin/sh' || file.exists,
+		stat: async () => ({ kind: 'file', size: 70, isLink: false }),
+		read: async () => JSON.stringify({ version: 1, accessKey: KEY }),
+		run: async () => ({ exitCode: file.exitCode ?? 0 }),
+	});
+
+/** What the band says about a key file that others can access. */
+const REFUSED = '~/.constellation/credentials.json was not used: other users can access it (fix with: chmod 600)';
+
 describe('readStoredKeyAtStart', () => {
 	test('returns a stored key and the project root for the caller to set before next', async () => {
 		loadBand();
@@ -433,6 +448,27 @@ describe('readStoredKeyAtStart', () => {
 		expect(seen.writes).toBe(1);
 		expect(seen.logs).toEqual(['✦ >_CONSTELLATION://CODE_INTEL · Not signed in · run const auth']);
 		expect(shown(await band.draw())).toContain("Not signed in");
+	});
+
+	test('no stored key but a usable key file leaves the band down', async () => {
+		const band = loadBand();
+		await look({ exists: true });
+		const { ports, seen } = fakePorts({ run: async () => ({ exitCode: 0, stdout: '\n' }) });
+		expect(await readStoredKeyAtStart(REPO, ports)).toBeUndefined();
+		expect(await band.draw()).toBe(FALLTHROUGH);
+		expect(seen.logs).toEqual([]);
+		await look({ exists: false });
+	});
+
+	test('no stored key and a refused key file says not signed in and why', async () => {
+		const band = loadBand();
+		await look({ exists: true, exitCode: 3 });
+		const { ports } = fakePorts({ run: async () => ({ exitCode: 0, stdout: '\n' }) });
+		await readStoredKeyAtStart(REPO, ports);
+		const text = shown(await band.draw());
+		expect(text).toContain('Not signed in');
+		expect(text).toContain(REFUSED);
+		await look({ exists: false });
 	});
 
 	test('outside a git repository nothing runs', async () => {
@@ -688,6 +724,16 @@ describe('observeCodeIntel', () => {
 		expect(shown(await band.draw())).toContain("Not signed in");
 	});
 
+	test('with no key set, AUTH_ERROR says why the key file was refused', async () => {
+		const band = loadBand();
+		await look({ exists: true, exitCode: 3 });
+		await observeCodeIntel(errored('AUTH_ERROR'), false, notify());
+		const text = shown(await band.draw());
+		expect(text).toContain('Not signed in');
+		expect(text).toContain(REFUSED);
+		await look({ exists: false });
+	});
+
 	test('with no key set, not signed in outlasts a reset and an AUTH_ERROR after it', async () => {
 		const band = loadBand();
 		await readStoredKeyAtStart(REPO, fakePorts({ run: async () => ({ exitCode: 0, stdout: '' }) }).ports);
@@ -817,6 +863,12 @@ describe('band', () => {
 		expect(keys(tree)).toEqual([]);
 	});
 
+	test('why the key file was refused wraps, so the fix at its end shows; a line of CLI output is cut off', () => {
+		const wrapOf = (state: OnboardingState) => nodes(draw(state, { detail: REFUSED })).find((n) => n.props['children'] === REFUSED)?.props['wrap'];
+		expect(wrapOf('not-set-up')).toBe('wrap');
+		for (const state of ['sign-in-again', 'not-registered', 'not-indexed', 'working'] as const) expect(wrapOf(state)).toBe('truncate');
+	});
+
 	test('buttons carry no color', () => {
 		for (const state of ['not-set-up', 'sign-in-again', 'no-project', 'not-registered', 'not-indexed', 'working'] as const) {
 			expect(buttons(draw(state)).every((b) => b.props['color'] === undefined)).toBe(true);
@@ -923,7 +975,7 @@ describe('the band above the prompt', () => {
 });
 
 describe('the band as a loaded plugin', () => {
-	const BAND_PROPS = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+	const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 
 	/**
 	 * Answers what the plugin reads beneath it: the git walk, `surfaces`, the
@@ -1593,7 +1645,7 @@ describe('Sign in as a loaded plugin', () => {
 		on('command.register', (_$, e) => ({ value: { command: e.name } }));
 		on('ui.render', ($, e) => $.ui.resolve(e).Text({ children: 'fallthrough' }));
 		await $.session.start({ cwd: REPO, surface: 'terminal', isInteractive: true });
-		const props = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+		const props = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 		const ui = await $.ui.mount({ plugin: 'constellation', surface: 'terminal', component: 'AbovePrompt', props });
 		expect(await ui.find({ type: 'Text', text: "Not signed in" })).toBeDefined();
 		// The press settles with the child's loop; the reload waits on the clock.

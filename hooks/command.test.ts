@@ -1968,7 +1968,8 @@ describe('registration', () => {
 	 * back a stored key. `project: false` leaves out constellation.json, and
 	 * `config` is its text. `key` is the session's own key, which skips the
 	 * read-back. Each code_intel call answers `ping`, PROJECT_NOT_INDEXED by
-	 * default, and git says HEAD is two commits past the index.
+	 * default, and git says HEAD is two commits past the index. With `keyFile`,
+	 * the key is in the key file and the login shell has none.
 	 */
 	function storedKeyWorld(
 		on: On,
@@ -1976,23 +1977,26 @@ describe('registration', () => {
 			project = true,
 			config = JSON.stringify({ projectId: 'p' }),
 			key,
+			keyFile = false,
 			ping = failure('PROJECT_NOT_INDEXED', 'Project not indexed'),
-		}: { project?: boolean; config?: string; key?: string; ping?: McpToolResult } = {},
+		}: { project?: boolean; config?: string; key?: string; keyFile?: boolean; ping?: McpToolResult } = {},
 	) {
-		mock.env(on, key === undefined ? {} : { CONSTELLATION_ACCESS_KEY: key });
+		mock.env(on, { HOME: '/home/dev', ...(key === undefined ? {} : { CONSTELLATION_ACCESS_KEY: key }) });
 		const clock = mock.clock(on);
 		const codes: string[] = [];
 		const runs: string[] = [];
 		const set: (string | undefined)[] = [];
-		on('fs.exists', (_, e) => ({ value: e.path === '/bin/sh' || e.path === '/work/app/.git' || (project && e.path === '/work/app/constellation.json') }));
+		on('fs.exists', (_, e) => ({ value: e.path === '/bin/sh' || e.path === '/work/app/.git' || (project && e.path === '/work/app/constellation.json') || (keyFile && e.path === KEY_FILE) }));
+		on('fs.stat', () => ({ value: { kind: 'file', size: 70, mtimeMs: 0, isLink: false } }));
 		on('fs.read', (_, e) => {
+			if (keyFile && e.path === KEY_FILE) return { value: JSON.stringify({ version: 1, accessKey: STORED_KEY }) };
 			if (!project || e.path !== '/work/app/constellation.json') throw new Error(`no such file ${e.path}`);
 			return { value: config };
 		});
 		on('process.run', (_, e) => {
 			runs.push(e.argv.join(' '));
 			const git = e.argv[0] === 'git';
-			const stdout = !git ? `${STORED_KEY}\n` : e.argv.includes('rev-parse') ? `${LOCAL_HEAD}\nrefs/heads/main\n` : e.argv.includes('rev-list') ? '2\n' : '';
+			const stdout = !git ? (keyFile ? '' : `${STORED_KEY}\n`) : e.argv.includes('rev-parse') ? `${LOCAL_HEAD}\nrefs/heads/main\n` : e.argv.includes('rev-list') ? '2\n' : '';
 			return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } };
 		});
 		on('env.set', (_, e) => {
@@ -2012,10 +2016,12 @@ describe('registration', () => {
 		return { clock, codes, runs, revParses, keySet: () => set.length === 1 && set[0] === STORED_KEY };
 	}
 
+	const KEY_FILE = '/home/dev/.constellation/credentials.json';
+
 	/** Five minutes, the git-only re-check's interval. */
 	const TICK = 5 * 60_000;
 
-	const BAND_PROPS = { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
+	const BAND_PROPS = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 80, scroll: { offset: 0, bodyRows: 11 }, view: {} };
 
 	test('the ping scheduled after a stored key is set runs on the timer and can put up the band', async ($, on) => {
 		const { clock, codes } = storedKeyWorld(on);
@@ -2115,6 +2121,21 @@ describe('registration', () => {
 		await clock.advance(0);
 		expect(keySet()).toBe(true);
 		expect(codes).toEqual([]);
+	});
+
+	test('a key file alone gets the project pinged with no one at the prompt, and its key never enters the environment', async ($, on) => {
+		const { clock, codes, keySet } = storedKeyWorld(on, { keyFile: true, ping: success(PING) });
+		await $.session.start({ cwd: '/work/app', surface: null, isInteractive: false });
+		await clock.advance(0);
+		expect(codes).toEqual(['return await api.ping()']);
+		expect(keySet()).toBe(false);
+	});
+
+	test('a key file does not skip the read-back of a key the profile sets', async ($, on) => {
+		const { runs, keySet } = storedKeyWorld(on, { keyFile: true });
+		await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true });
+		expect(runs.some((r) => r.includes('printenv'))).toBe(true);
+		expect(keySet()).toBe(false);
 	});
 
 	test('a session with no one at the prompt reads no key back and pings nothing', async ($, on) => {

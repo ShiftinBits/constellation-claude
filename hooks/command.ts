@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code';
 import type { ButtonProps, ElementTable, EngineInterface, On, RenderElement } from 'claude-code';
 import type { ConstellationDirection, ConstellationPane, ConstellationQueryTab, ConstellationSection, ConstellationTab } from '../types';
 import { ADOPTION_SHAPE, NO_COUNTS, SHARE_LABEL, SHARE_NOTE, UNREAD_NOTE, figures, loadStats, settled, statRows, statsCells, statsLines } from './adoption';
+import { isKeySet, lookForKeyFile } from './keyfile';
 import { canDraw, codeIntel, isConfigured, isRecord, projectName, projectRoot, withinDeadline } from './lib';
 import type { CodeIntelEnvelope, CodeIntelError } from './lib';
 import { explain, explainLines } from './explain';
@@ -700,7 +701,18 @@ export function registerCommand(on: On): void {
 		// A `-p` or SDK run skips the read-back: no one is at the prompt, and a login shell can take seconds.
 		let found: FoundKey | undefined;
 		try {
-			if (e.isInteractive && !isConfigured(await $.env.get('CONSTELLATION_ACCESS_KEY'))) {
+			await lookForKeyFile({
+				accessKey: () => $.env.get('CONSTELLATION_ACCESS_KEY'),
+				home: () => $.env.get('HOME'),
+				userProfile: () => $.env.get('USERPROFILE'),
+				exists: (p) => $.fs.exists(p),
+				stat: (p) => $.fs.stat(p),
+				read: (p) => $.fs.read(p),
+				run: (argv, init) => $.process.run(argv, init),
+			});
+			const accessKey = await $.env.get('CONSTELLATION_ACCESS_KEY');
+			// The key file does not skip the read-back: the CLI the band runs takes its key from the variable alone.
+			if (e.isInteractive && !(isKeySet(accessKey) && isConfigured(accessKey))) {
 				found = await readStoredKeyAtStart(e.cwd, ports);
 				if (found !== undefined) await ports.envSet(found.key);
 			} else {
