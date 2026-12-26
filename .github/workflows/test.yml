@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -74,6 +76,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -85,17 +89,29 @@ jobs:
         id: lock
         run: |
           commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' skills.lock.json)"
-          repository="$(jq -er '.repository' skills.lock.json)"
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
-          echo "repository=${repository}" >> "$GITHUB_OUTPUT"
 
+      # The repository is fixed here, not in the lock file, so a pull request
+      # can't take the skills and the check script from another one. The next
+      # step needs the full history.
       - name: Checkout constellation-mcp at that commit
         uses: actions/checkout@v6
         with:
-          repository: ${{ steps.lock.outputs.repository }}
+          repository: ShiftinBits/constellation-mcp
           ref: ${{ steps.lock.outputs.commit }}
           path: .constellation-mcp
+          fetch-depth: 0
           persist-credentials: false
+
+      # GitHub also serves commits of unmerged pull requests and forks.
+      - name: "Check: the locked commit is on constellation-mcp main"
+        env:
+          COMMIT: ${{ steps.lock.outputs.commit }}
+        run: |
+          if ! git -C .constellation-mcp merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::The commit in skills.lock.json is not on constellation-mcp main"
+            exit 1
+          fi
 
       - name: "Check: skills/ is the unedited export"
         run: node .constellation-mcp/scripts/export-skills.mjs --host claude --out skills --check

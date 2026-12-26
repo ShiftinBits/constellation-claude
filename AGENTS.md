@@ -40,7 +40,7 @@ Loading the plugin writes git-ignored `.claude-plugin/types/` (engine `.d.ts`) a
 
 ### Generated skills
 
-`skills/` is the output of `scripts/export-skills.mjs --host claude` in `constellation-mcp` (public), at the commit in `skills.lock.json`. CI checks out that commit and fails on any difference: an edited, missing or extra file. `.gitattributes` keeps the files at LF, because the check compares bytes.
+`skills/` is the output of `scripts/export-skills.mjs --host claude` in `constellation-mcp` (public), at the commit in `skills.lock.json`. CI checks out that commit and fails when it isn't on `constellation-mcp` main, or on any difference: an edited, missing or extra file. `.gitattributes` keeps the files at LF, because the check compares bytes.
 
 To change a skill, edit it in `constellation-mcp`: the shared text in `skills/`, or what only this plugin has (names, arguments, report layouts, `/constellation:*` bodies) in `scripts/skill-hosts/claude.mjs`. Once that is merged, set `commit` in `skills.lock.json` to the full SHA, check out that commit and export:
 
