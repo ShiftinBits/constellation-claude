@@ -1,3 +1,4 @@
+import type { ProcessRunInit } from 'claude-code';
 import { describe, expect, test } from 'claude-code/testing';
 import { ACCESS_CHECK, hasKeyFile, isKeySet, keyFileRefusal, lookForKeyFile } from './keyfile';
 import type { KeyFilePorts } from './keyfile';
@@ -9,7 +10,7 @@ const CONTENT = JSON.stringify({ version: 1, accessKey: KEY });
 /** A macOS or Linux machine with a usable key file and no variable, except for `world`; `seen` is what was read and run. */
 function machine(world: Partial<KeyFilePorts> & { content?: string; exitCode?: number } = {}) {
 	const { content = CONTENT, exitCode = 0, ...ports } = world;
-	const seen = { reads: [] as string[], runs: [] as (readonly string[])[] };
+	const seen = { reads: [] as string[], runs: [] as ({ argv: readonly string[] } & ProcessRunInit)[] };
 	const all: KeyFilePorts = {
 		accessKey: async () => undefined,
 		home: async () => '/home/dev',
@@ -20,8 +21,8 @@ function machine(world: Partial<KeyFilePorts> & { content?: string; exitCode?: n
 			seen.reads.push(p);
 			return content;
 		},
-		run: async (argv) => {
-			seen.runs.push(argv);
+		run: async (argv, init) => {
+			seen.runs.push({ argv, ...init });
 			return { exitCode };
 		},
 		...ports,
@@ -54,7 +55,7 @@ describe('lookForKeyFile', () => {
 		const { appeared, usable, refusal, reads, runs } = await look();
 		expect({ appeared, usable, refusal }).toEqual({ appeared: true, usable: true, refusal: undefined });
 		expect(reads).toEqual([PATH]);
-		expect(runs).toEqual([['/bin/sh', '-c', ACCESS_CHECK, 'sh', PATH]]);
+		expect(runs).toEqual([{ argv: ['/bin/sh', '-c', ACCESS_CHECK, 'sh', PATH], timeoutMs: 2000 }]);
 	});
 
 	test('ignores unknown fields', async () => {

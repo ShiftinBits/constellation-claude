@@ -50,6 +50,11 @@ jobs:
       - name: "Test: run the mod tests"
         run: claude plugin test .
 
+      # The test kit can't start a process, so the shell script that checks the
+      # key file's owner and permissions runs here, on real files.
+      - name: "Test: the access key file's owner and permission check"
+        run: node .github/scripts/check-key-file-access.mjs
+
       # Validate. The repository is a marketplace and a plugin. Since 2.1.289,
       # validating a directory that holds both manifests also validates the
       # plugin and its components, the hooks module included.

@@ -13,9 +13,11 @@ const PLACEHOLDER = /^\s*(?:\$\{[^}]*\}|\$?CONSTELLATION_ACCESS_KEY)\s*$/;
 
 /**
  * Exits 0 when the file is this user's and no one else can access it, 2 for
- * another owner and 3 for open permissions: `$.fs.stat` tells neither.
+ * another owner and 3 for open permissions: `$.fs.stat` tells neither. It
+ * runs in the project folder, so the system's folders come first in `PATH`:
+ * after a relative entry, the project's own `ls` would run.
  */
-export const ACCESS_CHECK = `[ -O "$1" ] || exit 2; case "$(ls -ld "$1")" in -???------*) ;; *) exit 3 ;; esac`;
+export const ACCESS_CHECK = `PATH="/bin:/usr/bin:$PATH"; [ -O "$1" ] || exit 2; case "$(ls -ld "$1")" in -???------*) ;; *) exit 3 ;; esac`;
 const ACCESS_REFUSAL: Readonly<Record<number, string>> = {
 	2: 'it belongs to another user',
 	3: 'other users can access it (fix with: chmod 600)',
