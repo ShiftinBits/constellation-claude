@@ -410,6 +410,21 @@ describe('storedKey', () => {
 	});
 });
 
+/** The module's last look at the key file, set to what `file` answers. */
+const look = (file: { exists: boolean; exitCode?: number }) =>
+	lookForKeyFile({
+		accessKey: async () => undefined,
+		home: async () => '/home/dev',
+		userProfile: async () => undefined,
+		exists: async (p) => p === '/bin/sh' || file.exists,
+		stat: async () => ({ kind: 'file', size: 70, isLink: false }),
+		read: async () => JSON.stringify({ version: 1, accessKey: KEY }),
+		run: async () => ({ exitCode: file.exitCode ?? 0 }),
+	});
+
+/** What the band says about a key file that others can access. */
+const REFUSED = '~/.constellation/credentials.json was not used: other users can access it (fix with: chmod 600)';
+
 describe('readStoredKeyAtStart', () => {
 	test('returns a stored key and the project root for the caller to set before next', async () => {
 		loadBand();
@@ -435,18 +450,6 @@ describe('readStoredKeyAtStart', () => {
 		expect(shown(await band.draw())).toContain("Not signed in");
 	});
 
-	/** The module's last look at the key file, set to what `file` answers. */
-	const look = (file: { exists: boolean; exitCode?: number }) =>
-		lookForKeyFile({
-			accessKey: async () => undefined,
-			home: async () => '/home/dev',
-			userProfile: async () => undefined,
-			exists: async (p) => p === '/bin/sh' || file.exists,
-			stat: async () => ({ kind: 'file', size: 70, isLink: false }),
-			read: async () => JSON.stringify({ version: 1, accessKey: KEY }),
-			run: async () => ({ exitCode: file.exitCode ?? 0 }),
-		});
-
 	test('no stored key but a usable key file leaves the band down', async () => {
 		const band = loadBand();
 		await look({ exists: true });
@@ -464,7 +467,7 @@ describe('readStoredKeyAtStart', () => {
 		await readStoredKeyAtStart(REPO, ports);
 		const text = shown(await band.draw());
 		expect(text).toContain('Not signed in');
-		expect(text).toContain('~/.constellation/credentials.json was not used: other users can access it (fix with: chmod 600)');
+		expect(text).toContain(REFUSED);
 		await look({ exists: false });
 	});
 
@@ -721,6 +724,16 @@ describe('observeCodeIntel', () => {
 		expect(shown(await band.draw())).toContain("Not signed in");
 	});
 
+	test('with no key set, AUTH_ERROR says why the key file was refused', async () => {
+		const band = loadBand();
+		await look({ exists: true, exitCode: 3 });
+		await observeCodeIntel(errored('AUTH_ERROR'), false, notify());
+		const text = shown(await band.draw());
+		expect(text).toContain('Not signed in');
+		expect(text).toContain(REFUSED);
+		await look({ exists: false });
+	});
+
 	test('with no key set, not signed in outlasts a reset and an AUTH_ERROR after it', async () => {
 		const band = loadBand();
 		await readStoredKeyAtStart(REPO, fakePorts({ run: async () => ({ exitCode: 0, stdout: '' }) }).ports);
@@ -848,6 +861,12 @@ describe('band', () => {
 		expect(text).toContain('Indexing this project');
 		expect(text).toContain('Uploading 55%');
 		expect(keys(tree)).toEqual([]);
+	});
+
+	test('why the key file was refused wraps, so the fix at its end shows; a line of CLI output is cut off', () => {
+		const wrapOf = (state: OnboardingState) => nodes(draw(state, { detail: REFUSED })).find((n) => n.props['children'] === REFUSED)?.props['wrap'];
+		expect(wrapOf('not-set-up')).toBe('wrap');
+		for (const state of ['sign-in-again', 'not-registered', 'not-indexed', 'working'] as const) expect(wrapOf(state)).toBe('truncate');
 	});
 
 	test('buttons carry no color', () => {

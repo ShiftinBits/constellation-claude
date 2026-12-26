@@ -706,7 +706,10 @@ export function band(el: ElementTable, view: BandView): RenderElement {
 	if (view.state === 'not-registered') {
 		rows.push(el.Text({ children: 'Check projectId in constellation.json against the web app:' }), el.Link({ href: WEB_APP }));
 	}
-	if (view.detail !== undefined) rows.push(el.Text({ dimColor: true, wrap: 'truncate', children: view.detail }));
+	if (view.detail !== undefined) {
+		// Under "not signed in" the line is why the key file was refused, which ends on the fix; elsewhere it is mostly CLI output.
+		rows.push(el.Text({ dimColor: true, wrap: view.state === 'not-set-up' ? 'wrap' : 'truncate', children: view.detail }));
+	}
 	if (view.url !== undefined) rows.push(el.Link({ href: view.url, label: view.url }));
 	// A run passes on its own, so it is never dismissed: a dismissal would hide every later run.
 	if (view.state === 'working') return el.Box({ flexDirection: 'column', children: rows });
