@@ -120,7 +120,7 @@ What the plugin runs, reads, and sends:
 | **PR impact section** (`hooks/primpact.ts`, `hooks/blast.ts`, option `prImpact`) | Reads the `gh pr create` command, the PR body or body file, and the branch's changed file names from git | Only project-relative paths, to `code_intel` `getDependents` (with the symbols each dependent imports). Never the body text or file contents |
 | **Commands & skills** | Call the `code_intel` MCP tool | Nothing beyond the MCP server above |
 
-`CONSTELLATION_ACCESS_KEY` is the same credential used by the `constellation` CLI and other Constellation integrations. Set it with `const auth`, which signs you in through the browser. Newer CLI versions also save the key to `~/.constellation/credentials.json`, readable only by you. The hooks use that file only when the variable isn't set, and refuse it when it is a symbolic link, belongs to another user or can be read by others. The MCP server reads it too in versions after 1.3.0.
+`CONSTELLATION_ACCESS_KEY` is the same credential used by the `constellation` CLI and other Constellation integrations. Set it with `const auth`, which signs you in through the browser. Newer CLI versions also save the key to `~/.constellation/credentials.json`, readable only by you. The hooks use that file only when the variable isn't set, and refuse it when it is a symbolic link, belongs to another user or can be read by others. The MCP server reads it too in versions after 1.3.0, but uses its key only with the default Constellation address or the one in `CONSTELLATION_API_URL`.
 
 ## Installation
 
@@ -220,7 +220,7 @@ Cycles       ✓ none found (up to 6 files)
 | Issue | Solution |
 |-------|----------|
 | `AUTH_ERROR` | Check `CONSTELLATION_ACCESS_KEY` is set correctly, use `const auth` CLI command to set |
-| `PROJECT_NOT_INDEXED` | Run `const index` in your project |
+| `PROJECT_NOT_INDEXED` | Check `projectId` in `constellation.json` and that the key belongs to the right organization. For a first index, run `const index` |
 | Commands not appearing | Restart Claude Code or check plugin path |
 
 ## Contributing
