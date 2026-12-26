@@ -9,11 +9,12 @@ Claude Code plugin (and its own marketplace) for Constellation. **Public repo.**
 | Mod tests | `claude plugin test .` |
 | Validate marketplace, plugin and hooks module | `claude plugin validate --strict .` |
 | Validate as a directory submission | `claude plugin validate --profile directory --strict .` (latest Claude Code only; the floor has no `--profile`) |
+| Check that `skills/` is the unedited export | see [Generated skills](#generated-skills) |
 | Type-check | `tsc -p .` (load the plugin once first so the engine writes its tsconfig: `claude -p --plugin-dir . "ok"`) |
 | Run locally | `claude --plugin-dir .` |
 | Plugin eval suite (local only) | `claude plugin eval . --no-publish --scaffold --allow-tools Edit --model claude-sonnet-4-6 --judge-model claude-haiku-4-5 --max-cost-usd 5 -j 4` |
 
-CI (`.github/workflows/test.yml`) runs the tests and the validate on the floor (2.1.304) and the latest Claude Code (the directory profile on latest only), plus a grep that fails on any hex color literal outside `hooks/theme.ts`. CI does not run `tsc`: run all checks locally before pushing.
+CI (`.github/workflows/test.yml`) runs the tests and the validate on the floor (2.1.304) and the latest Claude Code (the directory profile on latest only), plus a grep that fails on any hex color literal outside `hooks/theme.ts`. A second job checks `skills/` against `constellation-mcp`. CI does not run `tsc`: run all checks locally before pushing.
 
 The eval suite under `evals/` makes real model calls (about $2.50 for a full run with the pinned models) and never runs in CI. It mocks the constellation MCP server from `evals/mocks/constellation/`, so no access key or hosted API is involved; only `EVAL_*` env reaches a run, so the hooks module (gated on `CONSTELLATION_ACCESS_KEY`) is inert and the cases cover skills and the MCP tool only. The mock answers every call with one fixed body, not the real response shapes, so the cases prove that skills fire and call the tool, not that their output layout matches what the server returns. `--scaffold` runs the suite's own fixture scripts (`impact-before-edit` seeds a small project to edit) and `--allow-tools Edit` lets that case edit it. Add `--trust-plugin` on the first run in a directory, `--case <glob>` to run one case, and read the with/without-plugin delta in the table. Results land in `evals/results/` (git-ignored). The behavioural cases (`impact-before-edit`, `symbol-lookup-prefers-code-intel`) depend on model choice and can score below 1.00 on a run.
 
@@ -25,8 +26,9 @@ Validate on the plugin manifest prints every event the module hooks and every `$
 |------|------|
 | `.claude-plugin/plugin.json` | Manifest; `userConfig` options: `nudgeLimit`, `augmentGrep`, `impactGate`, `impactThreshold`, `turnSummary`, `showFreshness`, `compactToolRows`, `showAdoption`, `prImpact` |
 | `.claude-plugin/marketplace.json` | Marketplace listing (`source: ./`) |
-| `.mcp.json` | MCP server keyed `constellation` (`npx @constellationdev/mcp`, stdio) |
-| `skills/` | Eight skills: user-only `status`, `diagnose`, `impact`, `deps`, `unused`, `architecture` (invoked as `/constellation:<name>`), plus model-invocable `constellation-troubleshooting` (+ `references/error-codes.md`) and `impact-analysis` |
+| `.mcp.json` | MCP server keyed `constellation` (`npx @constellationdev/mcp`, stdio). `--no-skills` keeps the server from serving its own copy of the skills this plugin ships (1.3.0 ignores it) |
+| `skills/` | **Generated, never edit here** ([how](#generated-skills)). Eight skills: user-only `status`, `diagnose`, `impact`, `deps`, `unused`, `architecture` (invoked as `/constellation:<name>`), plus model-invocable `constellation-troubleshooting` (+ `references/error-codes.md`) and `impact-analysis` |
+| `skills.lock.json` | The `constellation-mcp` commit `skills/` was exported from |
 | `output-styles/code-intelligence.md` | Opt-in "Code Intelligence" output style |
 | `hooks/hooks.json` | Empty `"hooks"` block beside `"modules": ["./register.ts"]` |
 | `hooks/register.ts` | Module entry: one `registerX(on[, options])` call per handler file |
@@ -35,6 +37,19 @@ Validate on the plugin manifest prints every event the module hooks and every `$
 | `types/index.d.ts` | The plugin's contract (`"types"` in `plugin.json`): the `$.state` keys its drawings read (`PluginState`) |
 
 Loading the plugin writes git-ignored `.claude-plugin/types/` (engine `.d.ts`) and a root `tsconfig.json` extending it.
+
+### Generated skills
+
+`skills/` is the output of `scripts/export-skills.mjs --host claude` in `constellation-mcp` (public), at the commit in `skills.lock.json`. CI checks out that commit and fails on any difference: an edited, missing or extra file. `.gitattributes` keeps the files at LF, because the check compares bytes.
+
+To change a skill, edit it in `constellation-mcp`: the shared text in `skills/`, or what only this plugin has (names, arguments, report layouts, `/constellation:*` bodies) in `scripts/skill-hosts/claude.mjs`. Once that is merged, set `commit` in `skills.lock.json` to the full SHA, check out that commit and export:
+
+```bash
+node <constellation-mcp>/scripts/export-skills.mjs --host claude --out skills          # write
+node <constellation-mcp>/scripts/export-skills.mjs --host claude --out skills --check  # what CI runs
+```
+
+The skills describe the server's behavior, so keep the commit in step with the server version pinned in `.mcp.json`.
 
 ### Hooks module files
 
@@ -54,17 +69,18 @@ Loading the plugin writes git-ignored `.claude-plugin/types/` (engine `.d.ts`) a
 | `command.ts`, `unused.ts`, `explore.ts` | `/constellation` command and six-tab pane |
 | `explain.ts` | Error envelope to human-readable layout |
 | `theme.ts` | Brand palette and drawing helpers (only file with color literals) |
+| `keyfile.ts` | The access key file: `lookForKeyFile`, `hasKeyFile`, `keyFileRefusal` (leaf, used by `lib.ts`) |
 | `lib.ts` | Shared helpers (`isConfigured`, `projectRoot`, `codeIntel`, `parseEnvelope`, ...) |
 
 Design constraints and live-verified engine behavior for `hooks/`: `.claude/rules/hooks.md` (auto-loads for `hooks/**`).
 
 ## Conventions
 
-- **No package.json, no build.** Commands, skills, output style are Markdown + YAML frontmatter, validated by running them in Claude Code.
+- **No package.json, no build.** Skills and output style are Markdown + YAML frontmatter, validated by running them in Claude Code. The skills are generated, so the command conventions below are applied in `constellation-mcp`.
 - **Single MCP tool.** Everything goes through `mcp__plugin_constellation_constellation__code_intel`. Don't restate its API here; the MCP server instructions document it.
 - **Commands:** user-only skills under `skills/<name>/SKILL.md` (no `name:` key, so the directory keeps `/constellation:<name>`) with `disable-model-invocation: true` and `disallowed-tools: Skill`. `allowed-tools: mcp__plugin_constellation_constellation__code_intel` only, no `model:` override, and every body includes `IMPORTANT: Do NOT invoke any skills or other commands. Directly call the MCP tool specified below.`
 - **Hooks module:** TypeScript ESM, static `import` only (no dynamic `import()`), types from `claude-code`, tab indentation. A new handler file exports `registerX(on, options?)` and gets one line in `register.ts`.
-- **Gating:** every hook is `($, e, next)` and awaits `next(e)` first; features act only when `isConfigured(await $.env.get('CONSTELLATION_ACCESS_KEY'))` (key starts with `ak:`) and, where relevant, a `constellation.json` sits at or above the path (`projectRoot`).
+- **Gating:** every hook is `($, e, next)` and awaits `next(e)` first; features act only when `isConfigured(await $.env.get('CONSTELLATION_ACCESS_KEY'))` (key starts with `ak:`, or a usable `~/.constellation/credentials.json` when the variable isn't set) and, where relevant, a `constellation.json` sits at or above the path (`projectRoot`).
 - **Fail open.** A code_intel, git or store failure never blocks a tool call or edit; slow lookups race a deadline (`withinDeadline`).
 - **User-facing text:** lines shown outside the pane start with `BRAND` (`✦ >_CONSTELLATION://CODE_INTEL`) + ` · ` via `branded()` / `brandMark()`. `✦` is never a status glyph (statuses: ✓ ⏱ ⚠ ✗ ℹ ·). Commands to run are written bare with the `const` shorthand (`run const auth`), never in backticks; the plugin itself still spawns `constellation`.
 
