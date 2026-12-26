@@ -66,3 +66,36 @@ jobs:
             echo "::error::Color literals belong in hooks/theme.ts only"
             exit 1
           fi
+
+  skills:
+    name: Generated skills match constellation-mcp
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      # A full commit SHA only: a branch or tag could change what is checked.
+      - name: Read the locked constellation-mcp commit
+        id: lock
+        run: |
+          commit="$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' skills.lock.json)"
+          repository="$(jq -er '.repository' skills.lock.json)"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "repository=${repository}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout constellation-mcp at that commit
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.lock.outputs.repository }}
+          ref: ${{ steps.lock.outputs.commit }}
+          path: .constellation-mcp
+          persist-credentials: false
+
+      - name: "Check: skills/ is the unedited export"
+        run: node .constellation-mcp/scripts/export-skills.mjs --host claude --out skills --check

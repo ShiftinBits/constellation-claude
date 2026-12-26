@@ -1,80 +1,135 @@
 ---
 name: impact-analysis
-description: Use before renaming, moving, deleting or changing the signature of an existing function, class, type or file, even when the user has already said exactly what to change. Lists every caller and dependent to update, including ones a text search misses, with the change's risk and public API exposure.
+description: Use before renaming, moving, deleting or changing the signature of an existing function, class, type or file, even when the user has already said exactly what to change. Finds callers and dependents to update, including ones a text search misses, with the change's risk and public API exposure.
 when_to_use: Trigger as the first step of a rename, refactor, move, delete or signature change ("rename X to Y and update its callers", "move this to another file", "change this function's parameters"), and when the user asks "what would break if...", "what uses X", "is X safe to remove", or wants the risk of a refactor. Skip it for purely additive changes.
 allowed-tools: mcp__plugin_constellation_constellation__code_intel
 ---
 
+<!-- Generated from the skills in constellation-mcp by scripts/export-skills.mjs. Do not edit. -->
+
 # Impact Analysis
 
-Use the `code_intel` tool to assess the impact of proposed code changes before they happen, identifying affected files, dependents, public API exposure, and risk level.
+Use the `mcp__plugin_constellation_constellation__code_intel` tool to see what a code change affects before making it: the files and dependents involved, public API exposure and risk level. If the user hasn't named a symbol or file, ask which one to analyze.
 
-## When to Run
+## When to run
 
-Run an impact analysis when **any** of the following apply:
+Run it when any of these apply:
 
-- About to rename, move, delete, or significantly modify a code symbol
-- About to change a function signature, class shape, or exported interface
-- Considering removing code suspected to be dead
-- Planning a multi-file refactor and need a safe order
-- User asks "what uses X?", "what would break?", "is X safe to remove?"
+- You are about to rename, move, delete or significantly modify a symbol
+- You are about to change a function signature, class shape or exported interface
+- You are considering removing code that looks unused
+- You are planning a multi-file refactor and need a safe order
+- The user asks "what uses X?", "what would break?" or "is X safe to remove?"
 
-If the change is purely additive (new file, new function, no signature changes to existing exports), impact analysis is usually unnecessary; skip it.
+Skip it when the change only adds code: a new file or function that leaves existing exports alone.
 
-## How to Run
+## Run the analysis
 
-Call the `code_intel` tool with this code:
+Call the `mcp__plugin_constellation_constellation__code_intel` tool with this code:
 
 ```javascript
-const result = await api.impactAnalysis({
-	symbolName: "TargetSymbol",
-	filePath: "src/path/to/file.ts", // optional, helps disambiguate
-	depth: 3
-});
-return result;
+const symbolName = "TargetSymbol";
+const filePath = "src/path/to/file.ts"; // "" if unknown
+
+let target = { symbolName, filePath };
+if (!filePath) {
+  // A name alone is not enough: find the one symbol it refers to
+  const { symbols } = await api.searchSymbols({ query: symbolName });
+  const exact = symbols.filter((s) => s.name === symbolName);
+  if (exact.length !== 1) {
+    const candidates = exact.length ? exact : symbols;
+    return { candidates: candidates.map(({ id, name, kind, filePath, line }) => ({ id, name, kind, filePath, line })) };
+  }
+  target = { symbolId: exact[0].id };
+}
+return await api.impactAnalysis({ ...target, depth: 3, excludeTests: false, excludeGenerated: false });
 ```
 
-For broader context (large refactors, whole-file changes), pair with dependency mapping:
+If it returns `candidates`, there was no single exact match. Pick the right one, or ask the user, then run the analysis with that candidate's `id`:
 
 ```javascript
-const [impact, deps, dependents] = await Promise.all([
-	api.impactAnalysis({ symbolName, filePath, depth: 3 }),
-	api.getDependencies({ filePath, depth: 2 }),
-	api.getDependents({ filePath, depth: 2 }),
+return await api.impactAnalysis({ symbolId: "candidate-id", depth: 3, excludeTests: false, excludeGenerated: false });
+```
+
+An empty list means nothing in the index matches.
+
+Keep `excludeTests: false` and `excludeGenerated: false`. Test files and generated files are left out by default, which makes the test counts read 0 and hides generated code that uses the symbol.
+
+## Go wider
+
+For a large refactor or a whole-file change, map the file as well:
+
+```javascript
+const filePath = "src/path/to/file.ts";
+const [dependencies, dependents] = await Promise.all([
+  api.getDependencies({ filePath, depth: 2 }),
+  api.getDependents({ filePath, depth: 2, includeSymbols: true, limit: 100 }),
 ]);
-return { impact, deps, dependents };
+return { dependencies, dependents };
 ```
 
-For confirming dead code:
+When `dependents.pagination.hasMore` is true, request the dependents again with `offset: 100`, adding 100 for each further page, or say that the list is partial.
+
+Indirect files come only from imports that Constellation could match to a file in the project. An import it can't match counts as an external package, or is in neither list. So in any language, `dependents.transitiveDependents` can miss files, and an empty list only means that none were found. Common causes are files in Go, Java, C# and Swift that use each other without an import that leads to a file, absolute imports in a Python `src/` layout, and TypeScript path aliases such as `src/*` without a `baseUrl`. `dependents.directDependents` and the analysis above also cover calls and references.
+
+Before deleting code that looks unused, confirm that nothing refers to it:
 
 ```javascript
-const usage = await api.traceSymbolUsage({ symbolName, filePath });
-return usage;
+const symbolId = "symbol-id"; // `symbol.id` from the analysis
+return await api.traceSymbolUsage({ symbolId });
 ```
 
-## Interpreting Results
+`summary.totalUsages` should be 0. It doesn't count the classes that implement an interface or the code that depends on a type. For an interface or type, check `directDependents` in the analysis above as well: no entry should have a `relationshipType` other than `IMPORTS`. An `IMPORTS` entry only shows that a file imports the symbol's file.
 
-The `impactAnalysis` response includes a `data.breakingChangeRisk.riskLevel` field (`low` | `medium` | `high` | `critical`). Use this as the headline risk indicator. Cross-reference with:
+Before deleting, search the whole codebase for the symbol's name, including its own file. The list can miss files, and an unused import or a re-export would break too.
 
-| Signal | Where to find it | What it tells you |
-|--------|------------------|-------------------|
-| Affected file count | `data.summary.impactedFileCount` | Blast radius |
-| Public API exposure | `data.symbol.isExported` | External consumers may break |
-| Test exposure | `data.summary.testFileCount` vs `data.summary.productionFileCount` | Confidence in catching regressions |
-| Direct dependents | `data.directDependents[]` | Where to look first |
-| Risk factors | `data.breakingChangeRisk.factors[]` | Why the risk level is what it is |
-| Recommendations | `data.breakingChangeRisk.recommendations[]` | Suggested mitigation steps |
+## Find every place to update
 
-**Risk thresholds (rule of thumb):**
+Before a rename, move or signature change, list the usages as well. The analysis alone can miss some:
 
-- `✓ LOW`: fewer than 5 files affected, internal-only, tests among the dependents. Proceed normally
-- `⚠ MEDIUM`: 5 to 15 files affected, or some public surface. Review dependents before changing
-- `✗ HIGH`: more than 15 files affected, exported API, or no impacted test files. Update every dependent in the same change and suggest tests
-- `✗ CRITICAL`: core infrastructure, security-adjacent, or hub modules. Update every dependent in the same change and suggest a staged migration
+```javascript
+const symbolId = "symbol-id"; // `symbol.id` from the analysis
+return await api.traceSymbolUsage({ symbolId, limit: 100, offset: 0 });
+```
 
-## Reporting Format
+While `summary.pageInfo.hasMore` is true, run it again with `offset` raised by 100.
 
-When presenting results to the user, start with the brand line and join values on one row with ` · `:
+Then search the whole codebase for the symbol's name, including its own file. Check every file in the `directUsages` of all pages, every file in the `directDependents` of the analysis and everything else the search finds.
+
+When you move a whole file, there is no single symbol to trace. List the file's dependents as in "Go wider". Then search the whole codebase for the file's path, and for its name without the extension, because imports can be relative. For an `index` file, search for the folder's name too.
+
+## Read the result
+
+The tool puts what the code returned under `result`. Start with the risk level, then check the rest:
+
+| Signal              | Field in `result`                                         | What it tells you                   |
+| ------------------- | --------------------------------------------------------- | ----------------------------------- |
+| Risk level          | `breakingChangeRisk.riskLevel`                            | `low`, `medium`, `high`, `critical` |
+| Risk factors        | `breakingChangeRisk.factors[]`                            | Why the risk is at that level       |
+| Recommendations     | `breakingChangeRisk.recommendations[]`                    | Suggested ways to lower it          |
+| Affected files      | `summary.impactedFileCount`                               | How far the change reaches          |
+| Direct dependents   | `directDependents[]`, `summary.directDependentCount`      | Where to look first                 |
+| Public API exposure | `symbol.isExported`                                       | Outside consumers may break         |
+| Test exposure       | `summary.testFileCount` and `summary.productionFileCount` | Whether tests would catch a mistake |
+
+`breakingChangeRisk` is missing when the symbol isn't exported. Then count the `directDependents` whose `relationshipType` isn't `IMPORTS`, take the level from the file counts in the rule of thumb below, and give that number as the reason. An `IMPORTS` entry only shows that a file imports the symbol's file, so leave those entries out of the dependents you list. Say in the report that the scope and test counts include files that only import the symbol's file.
+
+A public method of an exported class is usually marked as not exported too. Code outside the project may still use it, so say that when you report on one.
+
+`directDependents` has one entry per file, however often that file uses the symbol. For a widely used symbol the list can be incomplete, and nothing in the result says so. `summary.directDependentCount` counts the same list.
+
+A dependent whose `resolvedBy` is `name` or `exported-anywhere` was matched by name only. Confirm it with a text search before you rely on it.
+
+As a rule of thumb:
+
+- **Low**: fewer than 5 files, internal only, tests among the dependents. Go ahead.
+- **Medium**: 5 to 15 files, or some public surface. Review the dependents before changing anything.
+- **High**: more than 15 files, exported API, or no affected test files. Update every dependent in the same change and suggest tests.
+- **Critical**: core infrastructure, security-related code or a hub module. Update every dependent in the same change and suggest a staged migration.
+
+## Report
+
+Start with the brand line and join values on one row with ` · `:
 
 ```
 ✦ >_CONSTELLATION://CODE_INTEL · impact
@@ -87,36 +142,29 @@ Dependents
 Next         <proceed | review the listed files | stage in N steps | add tests first>
 ```
 
-1. **Symbol**: name, kind, location
-2. **Risk**: the level as a glyph and an uppercase word (`✓ LOW`, `⚠ MEDIUM`, `✗ HIGH`, `✗ CRITICAL`) and a one-sentence rationale
-3. **Scope**: `data.summary.impactedFileCount` files, `data.summary.directDependentCount` direct dependents, and whether the symbol is exported
-4. **Dependents**: the first 5 to 10 from `directDependents`
-5. **Tests**: impacted test files vs production files from `data.summary`
-6. **Next**: one concrete next step
+Show the risk as a glyph and an uppercase word (`✓ LOW`, `⚠ MEDIUM`, `✗ HIGH`, `✗ CRITICAL`) and list the first 5 to 10 direct dependents.
 
-A failed call is reported as `✗ CODE · headline · next step`, for example `✗ AUTH_ERROR · Your access key wasn't accepted · const auth`.
+Report a failed call as `✗ CODE · headline · next step`, for example `✗ AUTH_ERROR · Your access key wasn't accepted · const auth, then try again. If the error comes back, reopen Claude Code from a new terminal`.
 
 For high or critical risk, lead with the warning and suggest a safer change order.
 
-## After the Analysis
+## After the analysis
 
-The analysis informs the change; it never replaces it. When the user has already asked for the change, do not stop to ask for confirmation: use the dependents as the list of places to update, make the change, and give the report with the result. Stop after the report only when the user asked for an assessment rather than the change.
+The analysis informs the change; it does not replace it. If the user already asked for the change, don't stop to ask for confirmation: follow "Find every place to update", make the change, and give the report with the result. Stop after the report only when the user asked for an assessment.
 
-## Fallbacks
+## If the call fails
 
-If the `code_intel` call fails:
+| Failure                               | What to do                                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| The tool can't be called              | Search for the symbol as text and say the result is incomplete, because it misses indirect and dynamic references |
+| `AUTH_ERROR` or `PROJECT_NOT_INDEXED` | Mention the error briefly, suggest the `constellation-troubleshooting` skill, then fall back to a text search     |
+| `SYMBOL_NOT_FOUND`                    | The symbol may be renamed, deleted or misspelled. Check the file path, or search with a shorter name              |
 
-| Failure | Fallback |
-|---------|----------|
-| MCP unavailable | Use Grep to find textual usages of the symbol; warn the result is incomplete (misses indirect/dynamic refs) |
-| `AUTH_ERROR`, `PROJECT_NOT_INDEXED` | Note the error briefly, suggest `/constellation:diagnose`, then fall back to Grep |
-| `SYMBOL_NOT_FOUND` | Symbol may be renamed/deleted/misspelled. Try a broader `searchSymbols` or confirm the file path |
+A partial assessment from a text search is better than none.
 
-A partial Grep-based assessment is always better than skipping the analysis.
-
-## Related
+## Related skills
 
 - The plugin's `impactGate` option (off by default) checks a file's impact automatically before Claude edits it; set it with `/config`
-- `/constellation:impact <symbol> [file-path]`: one-shot slash command equivalent
+- `/constellation:impact <symbol> [file-path]`: the same analysis as a command
 - `/constellation:deps <file-path>`: dependency-only view
 - `/constellation:unused`: proactive dead-code scan
