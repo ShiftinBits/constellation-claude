@@ -1,5 +1,6 @@
 import type { EngineInterface, RenderSurface } from 'claude-code';
 import type { ConstellationCodeIntelEnvelope, ConstellationCodeIntelError } from '../types';
+import { hasKeyFile, isKeySet } from './keyfile';
 
 /**
  * The MCP calls `codeIntel` makes. `claude plugin validate` follows `$` only
@@ -31,12 +32,14 @@ const SERVER_KEY = 'constellation';
 const PROJECT_FILE = 'constellation.json';
 
 /**
- * True when the access key starts with `ak:`, the same gate the settings hooks
- * used. The handler reads it, so validate sees the literal name:
+ * True when the access key starts with `ak:`, or, when the variable is missing,
+ * empty or an unexpanded placeholder, when the last look at the key file
+ * (`lookForKeyFile`) found a usable one. The handler reads the variable, so
+ * validate sees the literal name:
  * `isConfigured(await $.env.get('CONSTELLATION_ACCESS_KEY'))`.
  */
 export function isConfigured(accessKey: string | undefined): boolean {
-	return (accessKey ?? '').startsWith('ak:');
+	return isKeySet(accessKey) ? (accessKey ?? '').startsWith('ak:') : hasKeyFile();
 }
 
 /**

@@ -160,6 +160,7 @@ describe('tool description guidance', () => {
 describe('the freshness indicator follows the working directory', () => {
 	const SERVER = 'plugin:constellation:constellation';
 	const INDEXED = 'fedcba9876543210fedcba9876543210fedcba98';
+	const KEY_FILE = '/home/dev/.constellation/credentials.json';
 
 	/**
 	 * Two projects, /repo and /other, on the default API, with HEAD two commits
@@ -169,7 +170,8 @@ describe('the freshness indicator follows the working directory', () => {
 	 * `dir`; `subagentAt(dir)` starts a subagent's.
 	 */
 	function projects($: Engine, on: On, signedIn = true) {
-		mock.env(on, signedIn ? { CONSTELLATION_ACCESS_KEY: KEY } : {});
+		mock.env(on, { HOME: '/home/dev', ...(signedIn ? { CONSTELLATION_ACCESS_KEY: KEY } : {}) });
+		let hasKeyFile = false;
 		const clock = mock.clock(on);
 		let cwd = '/tmp';
 		let turns = 0;
@@ -177,10 +179,12 @@ describe('the freshness indicator follows the working directory', () => {
 		const runs: string[] = [];
 		const timeline: string[] = [];
 		const described: string[] = [];
+		const bands: unknown[] = [];
 		on('session.cwd', () => ({ value: cwd }));
 		on('session.surfaces', () => ({ value: ['terminal'] }));
-		on('fs.exists', (_, e) => ({ value: e.path === '/repo/constellation.json' || e.path === '/other/constellation.json' }));
-		on('fs.read', () => ({ value: JSON.stringify({ projectId: 'p' }) }));
+		on('fs.exists', (_, e) => ({ value: e.path === '/bin/sh' || e.path === '/repo/.git' || e.path === '/repo/constellation.json' || e.path === '/other/constellation.json' || (hasKeyFile && e.path === KEY_FILE) }));
+		on('fs.stat', () => ({ value: { kind: 'file', size: 70, mtimeMs: 0, isLink: false } }));
+		on('fs.read', (_, e) => ({ value: JSON.stringify(e.path === KEY_FILE ? { version: 1, accessKey: `ak:${'0'.repeat(32)}` } : { projectId: 'p' }) }));
 		on('mcp.connect', () => ({ value: { isConnected: true, server: SERVER } }));
 		on('mcp.call', (_, e) => {
 			pings.push(String(e.args?.['cwd']));
@@ -203,6 +207,7 @@ describe('the freshness indicator follows the working directory', () => {
 		});
 		on('state.set', (_, e, next) => {
 			if (e.plugin === 'constellation' && e.key === 'freshness') timeline.push('redraw');
+			if (e.plugin === 'constellation' && e.key === 'band') bands.push(e.value.value);
 			return next(e);
 		});
 		const at = async (dir: string, agentId?: string) => {
@@ -211,14 +216,18 @@ describe('the freshness indicator follows the working directory', () => {
 			await clock.settle();
 		};
 		/** The session starting in `dir`, which pings the project it is in. */
-		const start = async (dir: string) => {
+		const start = async (dir: string, isInteractive = false) => {
 			cwd = dir;
-			await $.session.start({ cwd: dir, surface: 'terminal', isInteractive: false });
+			await $.session.start({ cwd: dir, surface: 'terminal', isInteractive });
 			await clock.settle();
 		};
 		const revParses = () => runs.filter((r) => r.includes('rev-parse')).length;
 		const redraws = () => timeline.filter((t) => t === 'redraw').length;
-		return { at, start, subagentAt: (dir: string) => at(dir, 'agent-1'), pings, revParses, timeline, redraws, described };
+		/** Saves a key file, as const auth run in a terminal does. */
+		const saveKeyFile = () => {
+			hasKeyFile = true;
+		};
+		return { at, start, saveKeyFile, subagentAt: (dir: string) => at(dir, 'agent-1'), pings, revParses, timeline, redraws, described, bands };
 	}
 
 	test('the first main-loop turn in the project session start pinged pings and compares nothing more', async ($, on) => {
@@ -300,6 +309,28 @@ describe('the freshness indicator follows the working directory', () => {
 		await at('/other/src');
 		expect(pings).toEqual(['/repo', '/other']);
 		expect(timeline.slice(2, 4)).toEqual(['redraw', 'ping /other']);
+	});
+
+	test('a key file saved between two turns pings the project and re-describes the search tools, in the same directory', async ($, on) => {
+		const { at, saveKeyFile, pings, described } = projects($, on, false);
+		await at('/repo/app');
+		expect((await $.tool.describe({ tool: 'Bash', description: BASE, provider: PROVIDER })).description).toBe(BASE);
+		saveKeyFile();
+		await at('/repo/app');
+		expect(pings).toEqual(['/repo']);
+		expect(described).toEqual(['/repo/app']);
+		await at('/repo/app');
+		expect(pings).toEqual(['/repo']);
+	});
+
+	test('a key file saved between two turns takes down the band that says not signed in', async ($, on) => {
+		const { at, start, saveKeyFile, bands } = projects($, on, false);
+		await start('/repo', true);
+		await at('/repo');
+		expect(bands).toEqual([{ state: 'not-set-up' }]);
+		saveKeyFile();
+		await at('/repo');
+		expect(bands).toEqual([{ state: 'not-set-up' }, {}]);
 	});
 
 	test('without a key nothing is pinged or compared', async ($, on) => {

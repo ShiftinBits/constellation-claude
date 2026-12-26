@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing';
+import { lookForKeyFile } from './keyfile';
 import { canDraw, codeIntel, gitRoot, isConfigured, parseToolText, projectRoot, type McpPort } from './lib';
 
 type Connection = Awaited<ReturnType<McpPort['connect']>>;
@@ -190,6 +191,24 @@ describe('isConfigured', () => {
 
 	test('is true with an ak: key', () => {
 		expect(isConfigured('ak:x')).toBe(true);
+	});
+
+	test('with a usable key file, only a missing, empty or unexpanded variable falls back to it', async () => {
+		const look = (exists: boolean) =>
+			lookForKeyFile({
+				accessKey: async () => undefined,
+				home: async () => '/home/dev',
+				userProfile: async () => undefined,
+				exists: async (p) => p === '/bin/sh' || exists,
+				stat: async () => ({ kind: 'file', size: 70, isLink: false }),
+				read: async () => JSON.stringify({ version: 1, accessKey: `ak:${'0'.repeat(32)}` }),
+				run: async () => ({ exitCode: 0 }),
+			});
+		await look(true);
+		const answers = [undefined, '', '${CONSTELLATION_ACCESS_KEY}', 'sk:abc'].map(isConfigured);
+		await look(false);
+		expect(answers).toEqual([true, true, true, false]);
+		expect(isConfigured(undefined)).toBe(false);
 	});
 });
 

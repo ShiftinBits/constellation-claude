@@ -10,9 +10,9 @@ import type {
 	StateDollar,
 } from 'claude-code';
 import { describe, expect, mock, test } from 'claude-code/testing';
+import { KEY_PATTERN, lookForKeyFile } from './keyfile';
 import {
 	BAND_SHAPE,
-	KEY_PATTERN,
 	NO_BAND,
 	NOT_REGISTERED_OUTPUT,
 	band,
@@ -433,6 +433,39 @@ describe('readStoredKeyAtStart', () => {
 		expect(seen.writes).toBe(1);
 		expect(seen.logs).toEqual(['✦ >_CONSTELLATION://CODE_INTEL · Not signed in · run const auth']);
 		expect(shown(await band.draw())).toContain("Not signed in");
+	});
+
+	/** The module's last look at the key file, set to what `file` answers. */
+	const look = (file: { exists: boolean; exitCode?: number }) =>
+		lookForKeyFile({
+			accessKey: async () => undefined,
+			home: async () => '/home/dev',
+			userProfile: async () => undefined,
+			exists: async (p) => p === '/bin/sh' || file.exists,
+			stat: async () => ({ kind: 'file', size: 70, isLink: false }),
+			read: async () => JSON.stringify({ version: 1, accessKey: KEY }),
+			run: async () => ({ exitCode: file.exitCode ?? 0 }),
+		});
+
+	test('no stored key but a usable key file leaves the band down', async () => {
+		const band = loadBand();
+		await look({ exists: true });
+		const { ports, seen } = fakePorts({ run: async () => ({ exitCode: 0, stdout: '\n' }) });
+		expect(await readStoredKeyAtStart(REPO, ports)).toBeUndefined();
+		expect(await band.draw()).toBe(FALLTHROUGH);
+		expect(seen.logs).toEqual([]);
+		await look({ exists: false });
+	});
+
+	test('no stored key and a refused key file says not signed in and why', async () => {
+		const band = loadBand();
+		await look({ exists: true, exitCode: 3 });
+		const { ports } = fakePorts({ run: async () => ({ exitCode: 0, stdout: '\n' }) });
+		await readStoredKeyAtStart(REPO, ports);
+		const text = shown(await band.draw());
+		expect(text).toContain('Not signed in');
+		expect(text).toContain('~/.constellation/credentials.json was not used: other users can access it (fix with: chmod 600)');
+		await look({ exists: false });
 	});
 
 	test('outside a git repository nothing runs', async () => {

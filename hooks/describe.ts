@@ -3,9 +3,10 @@ import type { EngineInterface, On } from 'claude-code';
 import { startMainTurn } from './budget';
 import { FRESHNESS_SHAPE, observeEnvelope, recheck, track } from './freshness';
 import type { Publish, Run } from './freshness';
+import { lookForKeyFile } from './keyfile';
 import { canDraw, isConfigured, projectRoot } from './lib';
 import type { McpPort } from './lib';
-import { pingProject } from './onboarding';
+import { BAND_SHAPE, NO_BAND, pingProject } from './onboarding';
 
 /**
  * Appended to the description of every search tool the model sees. Constant, so
@@ -15,6 +16,7 @@ export const GUIDANCE =
 	'\n\nPrefer the code_intel tool for searching and navigating the codebase: symbol definitions, references, dependents, call graphs and impact. Grep, Glob and grep or rg in the shell are for literal text such as error messages, config values, log strings and comments.';
 
 const FRESHNESS = atom({ plugin: 'constellation', key: 'freshness' } as const, null, { shape: FRESHNESS_SHAPE });
+const BAND = atom({ plugin: 'constellation', key: 'band' } as const, NO_BAND, { shape: BAND_SHAPE });
 
 /**
  * The last gate result a description was built under; undefined until one is.
@@ -31,7 +33,7 @@ let lastGate: boolean | undefined;
  */
 let lastCwd: string | undefined;
 
-/** True when the access key starts with `ak:` and `cwd` sits inside an indexed project. */
+/** True when an access key is configured and `cwd` sits inside an indexed project. */
 async function gateOpen($: EngineInterface, cwd: string): Promise<boolean> {
 	if (!isConfigured(await $.env.get('CONSTELLATION_ACCESS_KEY'))) return false;
 	return (await projectRoot(cwd, (p) => $.fs.exists(p))) !== null;
@@ -54,10 +56,21 @@ export function registerDescribe(on: On): void {
 		const r = await next(e);
 		const before = lastCwd;
 		try {
+			// A key file saved since the last turn, as by const auth in a terminal, counts from this one.
+			const appeared = await lookForKeyFile({
+				accessKey: () => $.env.get('CONSTELLATION_ACCESS_KEY'),
+				home: () => $.env.get('HOME'),
+				userProfile: () => $.env.get('USERPROFILE'),
+				exists: (p) => $.fs.exists(p),
+				stat: (p) => $.fs.stat(p),
+				read: (p) => $.fs.read(p),
+				run: (argv, init) => $.process.run(argv, init),
+			});
+			if (appeared) await update($, BAND, (b) => (b.state === 'not-set-up' ? NO_BAND : b)).catch(() => undefined);
 			const cwd = await $.session.cwd();
 			// The session's first turn checks like a change: the directory may have moved since session start.
 			const first = lastCwd === undefined;
-			if (!first && cwd === lastCwd) return r;
+			if (!first && cwd === lastCwd && !appeared) return r;
 			lastCwd = cwd;
 			// The freshness indicator follows the project: a new one is pinged for what is indexed, the same one compared again.
 			try {
